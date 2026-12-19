@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>PartGround 评测对比看板</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #0f1115; color: #dde1e6; }
+  header { padding: 12px 22px; background: #171a21; border-bottom: 1px solid #262b36; display: flex; gap: 14px; align-items: center; position: sticky; top: 0; z-index: 9; flex-wrap: wrap; }
+  header b { font-size: 15px; }
+  .tab { padding: 5px 13px; border-radius: 6px; cursor: pointer; color: #9aa4b2; font-size: 13px; }
+  .tab.on { background: #2d6cdf; color: #fff; }
+  main { padding: 18px 22px; max-width: 1560px; margin: 0 auto; }
+  select, input { background: #1a1e27; color: #dde1e6; border: 1px solid #2a3040; border-radius: 6px; padding: 5px 9px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: #171a21; border-radius: 10px; overflow: hidden; }
+  th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #232833; white-space: nowrap; }
+  th { color: #8b95a5; font-weight: 500; background: #1a1e27; cursor: pointer; user-select: none; }
+  th:hover { color: #cfe0ff; }
+  td.l, th.l { text-align: left; }
+  tr:hover td { background: #1c2130; }
+  tr.sel td { background: #22304d; }
+  .dim { color: #7c8794; } .good { color: #4ade80; } .bad { color: #f87171; } .mid { color: #fbbf24; }
+  .thumb { width: 46px; height: 46px; object-fit: cover; border-radius: 5px; background: #222; vertical-align: middle; }
+  .pair { display: flex; gap: 3px; }
+  .hist { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 6px 0 2px; }
+  .hist .b { flex: 1; background: #2d6cdf88; border-radius: 2px 2px 0 0; cursor: pointer; min-height: 2px; }
+  .hist .b:hover { background: #2d6cdf; }
+  .hist .b.on { background: #f59e0b; }
+  .panel { background: #171a21; border: 1px solid #262b36; border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+  .panel h3 { font-size: 13.5px; margin-bottom: 10px; color: #aeb8c6; font-weight: 600; }
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .cmp figure { margin: 0; }
+  .cmp img { width: 100%; border-radius: 8px; background: #262b36; cursor: zoom-in; }
+  .cmp figcaption { text-align: center; font-size: 13px; color: #9aa4b2; padding: 6px 0 2px; }
+  .views { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .views img { width: 100%; border-radius: 6px; background: #262b36; cursor: zoom-in; }
+  .labeled-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .labeled-card { background: #1a1e27; border-radius: 8px; padding: 8px; }
+  .labeled-card img { width: 100%; border-radius: 6px; background: #262b36; cursor: zoom-in; }
+  .labeled-card .cap { font-size: 11.5px; color: #9aa4b2; margin-top: 6px; word-break: break-all; }
+  .back { color: #6ea8ff; cursor: pointer; font-size: 13px; margin-bottom: 12px; display: inline-block; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 8px; }
+  .kv .k { background: #1a1e27; border-radius: 8px; padding: 8px 10px; text-align: center; }
+  .kv .k .v { font-size: 17px; font-weight: 650; margin-top: 2px; }
+  .kv .k .n { font-size: 11.5px; color: #7c8794; }
+  .modal { position: fixed; inset: 0; background: #000c; display: flex; align-items: center; justify-content: center; z-index: 99; cursor: zoom-out; }
+  .modal img { max-width: 92vw; max-height: 92vh; border-radius: 8px; }
+  .note { font-size: 12px; color: #7c8794; line-height: 1.7; }
+</style>
+</head>
+<body>
+<header>
+  <b>PartGround 评测对比看板</b>
+  <div class="tab on" data-v="jobs">逐题评审</div>
+  <div class="tab" data-v="pair">双设置对比</div>
+  <div class="tab" data-v="dist">榜单与分布</div>
+  <div class="tab" data-v="prompt">Prompt 预览</div>
+  <span class="dim" id="stat" style="margin-left:auto;font-size:12px"></span>
+</header>
+<main><div id="app">加载中…</div></main>
+<script>
+const $ = s => document.querySelector(s);
+const api = async p => (await fetch(p)).json();
+const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => (
+  {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]
+));
+const img = p => `/img?p=${encodeURIComponent(p)}`;
+const partRenderStem = name => String(name).replace(/[^A-Za-z0-9._-]/g, "_");
+const genPartFile = (d, name) => {
+  const mapped = d.gen_parts_map && d.gen_parts_map[name];
+  if (typeof mapped === "string" && mapped) {
+    return mapped.endsWith(".png") ? mapped : `${mapped}.png`;
+  }
+  return `${partRenderStem(name)}.png`;
+};
+const gtPartImgAttrs = (d, name) => {
+  const baseDir = d.gt_part_img_dir || `data/tasks/${d.task}/parts`;
+  const primary = img(`${baseDir}/${name}.png`);
+  const fallback = img(`data/tasks/${d.task}/parts_labeled/${name}.png`);
+  return `src="${esc(primary)}" data-fb="${esc(fallback)}" onerror="if(!this.dataset.tried&&this.dataset.fb!==this.getAttribute('src')){this.dataset.tried='1';this.src=this.dataset.fb;}else{this.style.opacity='.12';}"`;
+};
+const f1At = (h, key, thr) => Number.isFinite(h[key]) ? h[key]
+  : (h.part_f1_by_threshold && h.part_f1_by_threshold[thr] && Number.isFinite(h.part_f1_by_threshold[thr].f1)
+    ? h.part_f1_by_threshold[thr].f1 : undefined);
+const mPartF1 = h => {
+  if (Number.isFinite(h.mPart_F1)) return h.mPart_F1;
+  const vals = [
+    f1At(h, "part_f1@iou0.10", "0.1"),
+    f1At(h, "part_f1@iou0.25", "0.25"),
+    f1At(h, "part_f1@iou0.5", "0.5"),
+    f1At(h, "part_f1@iou0.75", "0.75")
+  ];
+  return vals.every(Number.isFinite) ? (vals[0] + vals[1] + vals[2] + vals[3]) / 4 : undefined;
+};
+const LOWER_BETTER = new Set(["chamfer", "expen_mean"]);
+const M = [
+  ["iou_global", "IoU↑"],
+  ["chamfer", "CD↓"],
+  ["SQ", "SQ↑"],
+  ["part_f1@iou0.5", "Part-F1↑"],
+  ["B_material", "B_mat↑"],
+  ["delta_auc", "ΔAUC↑"],
+  ["expen_mean", "ExPen↓"],
+  ["contact_f_auc", "ContactF↑"],
+  ["RQ", "RQ↑"],
+  ["PQ", "PQ↑"]
+];
+
+let state = {
+  view: "jobs", jobs: [], ov: null, board: [],
+  sortM: "iou_global", asc: false,
+  fGroup: "", fTrack: "", fText: "", iouBin: null, sel: null,
+  promptTasks: null, promptTask: null
+};
+
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
+  t.classList.add("on");
+  state.view = t.dataset.v;
+  state.sel = null;
+  render();
+});
+
+const fmt = v => Number.isFinite(v) ? v.toFixed(3) : "—";
+const cls = (m, v) => {
+  if (!Number.isFinite(v)) return "";
+  if (m === "expen_mean") return v < 0.05 ? "good" : v < 0.15 ? "mid" : "bad";
+  if (m === "chamfer") return v < 0.075 ? "good" : v < 0.12 ? "mid" : "bad";
+  return v > 0.5 ? "good" : v > 0.15 ? "mid" : "bad";
+};
+
+function bindSearchInput() {
+  const input = $("#fq");
+  if (!input) return;
+  input.oninput = e => {
+    const pos = e.target.selectionStart ?? e.target.value.length;
+    state.fText = e.target.value;
+    render();
+    const next = $("#fq");
+    if (next) {
+      next.focus();
+      try { next.setSelectionRange(pos, pos); } catch (_) {}
+    }
+  };
+}
+
+function filtered() {
+  const qLower = (state.fText || "").toLowerCase();
+  return state.jobs.filter(j =>
+    (!state.fGroup || j.group_id === state.fGroup) &&
+    (!state.fTrack || j.track === state.fTrack) &&
+    (!qLower || (j.name || "").toLowerCase().includes(qLower) || j.task.toLowerCase().includes(qLower)) &&
+    (state.iouBin === null || (Number.isFinite(j.iou_global) &&
+      j.iou_global >= state.iouBin / 20 &&
+      (state.iouBin === 19 ? j.iou_global <= 1.0 : j.iou_global < (state.iouBin + 1) / 20)))
+  ).sort((a, b) => {
+    const x = a[state.sortM], y = b[state.sortM];
+    const xOk = Number.isFinite(x), yOk = Number.isFinite(y);
+    if (!xOk && !yOk) return 0;
+    if (!xOk) return 1;
+    if (!yOk) return -1;
+    return state.asc ? x - y : y - x;
+  });
+}
+
+function render() {
+  if (state.view === "dist") return renderDist();
+  if (state.view === "pair") return renderPair();
+  if (state.view === "prompt") return renderPrompt();
+  if (state.sel) return renderDetail();
+  renderJobs();
+}
+
+async function renderPrompt() {
+  if (!state.promptTasks) {
+    const tasks = {};
+    for (const j of state.jobs) tasks[j.task] = j.name || j.task.slice(0, 8);
+    state.promptTasks = Object.entries(tasks).map(([id, name]) => ({id, name}));
+    state.promptTask = state.promptTasks[0] && state.promptTasks[0].id;
+  }
+  if (!state.promptTask) {
+    $("#app").innerHTML = `<div class="panel"><p class="note">当前尚未扫描到已评测任务，请确认 --runs-root 与 data/tasks/ 目录。</p></div>`;
+    return;
+  }
+  const [a1, a2] = await Promise.all([
+    api(`/api/prompt?task=${encodeURIComponent(state.promptTask)}&track=A1`),
+    api(`/api/prompt?task=${encodeURIComponent(state.promptTask)}&track=A2`)
+  ]);
+  $("#app").innerHTML = `
+    <div class="panel" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <select id="pt">${state.promptTasks.map(t => `<option value="${esc(t.id)}" ${t.id === state.promptTask ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
+      <span class="dim">同一题目在 A1 / A2 两种引导设置下的完整 TASK.md（由 harness/agent_runner.py 与 protocol.py 实时渲染）</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+      ${[
+        ["A1（Textual Part Guidance：三视图 + 部件材质与尺寸提示）", a1],
+        ["A2（Visual Part Guidance：三视图 + 具名部件特写与定位小图）", a2]
+      ].map(([t, r]) => `
+        <div class="panel"><h3>${esc(t)}</h3>
+        <pre style="white-space:pre-wrap;font-size:12px;line-height:1.65;color:#c9d2de;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">${esc(r.prompt || JSON.stringify(r))}</pre></div>`).join("")}
+    </div>`;
+  $("#pt").onchange = e => { state.promptTask = e.target.value; render(); };
+}
+
+function pairDiff(g, k) {
+  const a = g.A1[k], b = g.A2[k];
+  return (Number.isFinite(a) && Number.isFinite(b)) ? (b - a) : null;
+}
+
+function pairGroups() {
+  const qLower = (state.fText || "").toLowerCase();
+  const groups = {};
+  for (const j of state.jobs) {
+    const key = j.group_id + "|" + j.task;
+    (groups[key] = groups[key] || {})[j.track] = j;
+  }
+  let rows = Object.values(groups).filter(g => g.A1 && g.A2);
+  if (state.fGroup) rows = rows.filter(g => g.A1.group_id === state.fGroup);
+  if (qLower) rows = rows.filter(g => (g.A1.name || "").toLowerCase().includes(qLower) || g.A1.task.toLowerCase().includes(qLower));
+  rows.sort((a, b) => {
+    const da = pairDiff(a, state.sortM), db = pairDiff(b, state.sortM);
+    if (da === null && db === null) return 0;
+    if (da === null) return 1;
+    if (db === null) return -1;
+    return state.asc ? da - db : db - da;
+  });
+  return rows;
+}
+
+function renderPair() {
+  if (state.sel) return renderPairDetail();
+  const rows = pairGroups();
+  const groups = [...new Set(state.jobs.map(j => j.group_id))].sort();
+  const cell = (g, k) => {
+    const a = g.A1[k], b = g.A2[k];
+    const fa = Number.isFinite(a) ? a.toFixed(3) : "—";
+    const fb = Number.isFinite(b) ? b.toFixed(3) : "—";
+    const d = pairDiff(g, k);
+    const better = d === null ? false : (LOWER_BETTER.has(k) ? d < 0 : d > 0);
+    const dc = d === null || Math.abs(d) < 0.01 ? "dim" : (better ? "good" : "bad");
+    return `<td><span class="${cls(k, a)}">${fa}</span> <span class="dim">/</span> <span class="${cls(k, b)}">${fb}</span> <span class="${dc}" style="font-size:11px">${d === null ? "" : (d > 0 ? "+" : "") + d.toFixed(3)}</span></td>`;
+  };
+  const ths = M.map(([k, n]) =>
+    `<th data-m="${esc(k)}">${esc(n)}${state.sortM === k ? (state.asc ? " ▲" : " ▼") : ""}</th>`).join("");
+  $("#app").innerHTML = `
+    <div class="panel" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <select id="fg"><option value="">全部配置</option>${groups.map(m => `<option value="${esc(m)}" ${m === state.fGroup ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <input id="fq" placeholder="搜索题目名 / id" value="${esc(state.fText)}" style="width:180px">
+      <span class="dim">${rows.length} 组 A1 / A2 对比 · 每格显示 A1 / A2 及 (A2−A1) 差值 · 点表头按差值排序 · 点行看大图对照</span>
+    </div>
+    <table><thead><tr>
+      <th class="l">参考 / A1 / A2</th><th class="l">题目</th><th class="l">配置</th>${ths}
+    </tr></thead><tbody>
+      ${rows.map((g, i) => `<tr data-i="${i}">
+        <td class="l"><div class="pair">
+          <img class="thumb" loading="lazy" src="${esc(img(`data/tasks/${g.A1.task}/views/front.png`))}" onerror="this.style.visibility='hidden'">
+          <img class="thumb" loading="lazy" src="${esc(img(`${g.A1.run_rel}/preview.png`))}" onerror="this.style.visibility='hidden'">
+          <img class="thumb" loading="lazy" src="${esc(img(`${g.A2.run_rel}/preview.png`))}" onerror="this.style.visibility='hidden'">
+        </div></td>
+        <td class="l">${esc(g.A1.name || g.A1.task.slice(0, 8))}<div class="dim">${esc(g.A1.group || "")} ${esc(g.A1.tier || "")}</div></td>
+        <td class="l dim">${esc(g.A1.group_id)}</td>
+        ${M.map(([k]) => cell(g, k)).join("")}
+      </tr>`).join("")}
+    </tbody></table>`;
+  document.querySelectorAll("th[data-m]").forEach(th => th.onclick = () => {
+    const m = th.dataset.m;
+    if (state.sortM === m) state.asc = !state.asc;
+    else { state.sortM = m; state.asc = LOWER_BETTER.has(m); }
+    render();
+  });
+  $("#fg").onchange = e => { state.fGroup = e.target.value; render(); };
+  bindSearchInput();
+  document.querySelectorAll("tr[data-i]").forEach(tr => tr.onclick = () => {
+    state.sel = pairGroups()[+tr.dataset.i]; render();
+  });
+}
+
+async function renderPairDetail() {
+  const g = state.sel;
+  const t = g.A1.task, gid = g.A1.group_id;
+  const zoom = src => {
+    const m = document.createElement("div"); m.className = "modal";
+    const im = document.createElement("img"); im.src = src;
+    m.appendChild(im); m.onclick = () => m.remove(); document.body.appendChild(m);
+  };
+  const ind = k => {
+    const a = g.A1[k], b = g.A2[k];
+    const d = pairDiff(g, k);
+    const better = d === null ? false : (LOWER_BETTER.has(k) ? d < 0 : d > 0);
+    const dc = d === null || Math.abs(d) < 0.01 ? "dim" : (better ? "good" : "bad");
+    return `<td class="${cls(k, a)}">${Number.isFinite(a) ? a.toFixed(3) : "—"}</td>
+            <td class="${cls(k, b)}">${Number.isFinite(b) ? b.toFixed(3) : "—"}</td>
+            <td class="${dc}">${d === null ? "—" : (d > 0 ? "+" : "") + d.toFixed(3)}</td>`;
+  };
+  $("#app").innerHTML = `
+    <span class="back" id="bk">← 返回双设置列表</span>
+    <div class="panel"><h3>${esc(g.A1.name || t)} · ${esc(gid)} · A1 / A2 引导设置对比
+      <span class="dim">${esc(g.A1.group || "")} ${esc(g.A1.tier || "")}</span></h3>
+      <div class="cmp" style="grid-template-columns:1fr 1fr 1fr">
+        <figure><img src="${esc(img(`data/tasks/${t}/views/front.png`))}" data-z><figcaption>参考正视图（front.png）</figcaption></figure>
+        <figure><img src="${esc(img(`${g.A1.run_rel}/preview.png`))}" data-z><figcaption>A1（Textual Part Guidance：三视图 + 部件材质与尺寸提示）</figcaption></figure>
+        <figure><img src="${esc(img(`${g.A2.run_rel}/preview.png`))}" data-z><figcaption>A2（Visual Part Guidance：三视图 + 具名部件特写与定位小图）</figcaption></figure>
+      </div></div>
+    <div class="panel"><h3>两设置指标对照</h3>
+      <table><thead><tr><th class="l">指标</th><th>A1（Textual）</th><th>A2（Visual）</th><th>A2 − A1</th></tr></thead><tbody>
+      ${M.map(([k, n]) => `<tr><td class="l">${esc(n)}</td>${ind(k)}</tr>`).join("")}
+      <tr><td class="l">耗时（分钟）</td><td>${Number.isFinite(g.A1.wall_s) ? Math.round(g.A1.wall_s / 60) : "—"}</td><td>${Number.isFinite(g.A2.wall_s) ? Math.round(g.A2.wall_s / 60) : "—"}</td><td class="dim">—</td></tr>
+      </tbody></table></div>`;
+  $("#bk").onclick = () => { state.sel = null; render(); };
+  document.querySelectorAll("img[data-z]").forEach(im => im.onclick = () => zoom(im.src));
+}
+
+function renderJobs() {
+  const rows = filtered();
+  const groups = [...new Set(state.jobs.map(j => j.group_id))].sort();
+  const ths = M.map(([k, n]) =>
+    `<th data-m="${esc(k)}">${esc(n)}${state.sortM === k ? (state.asc ? " ▲" : " ▼") : ""}</th>`).join("");
+  $("#app").innerHTML = `
+    <div class="panel" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <select id="fg"><option value="">全部配置</option>${groups.map(m => `<option value="${esc(m)}" ${m === state.fGroup ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <select id="ft"><option value="">全部引导设置</option>
+        <option value="A1" ${state.fTrack === "A1" ? "selected" : ""}>A1（Textual Part Guidance）</option>
+        <option value="A2" ${state.fTrack === "A2" ? "selected" : ""}>A2（Visual Part Guidance）</option>
+      </select>
+      <input id="fq" placeholder="搜索题目名 / id" value="${esc(state.fText)}" style="width:180px">
+      <span class="dim">${rows.length} / ${state.jobs.length} 个有效成功样本 · 点表头排序 · 点行看详情</span>
+      ${state.iouBin !== null ? `<span class="mid">IoU ∈ [${(state.iouBin / 20).toFixed(2)}, ${((state.iouBin + 1) / 20).toFixed(2)}${state.iouBin === 19 ? "]" : ")"} <u style="cursor:pointer" id="clr">清除</u></span>` : ""}
+    </div>
+    <table><thead><tr>
+      <th class="l">对比</th><th class="l">题目</th><th class="l">配置</th><th>设置</th>${ths}<th>耗时</th>
+    </tr></thead><tbody>
+      ${rows.map((j, i) => `<tr data-i="${i}">
+        <td class="l"><div class="pair">
+          <img class="thumb" loading="lazy" src="${esc(img(`${j.run_rel}/preview.png`))}" onerror="this.style.visibility='hidden'">
+          <img class="thumb" loading="lazy" src="${esc(img(`data/tasks/${j.task}/views/front.png`))}" onerror="this.style.visibility='hidden'">
+        </div></td>
+        <td class="l">${esc(j.name || j.task.slice(0, 8))}<div class="dim">${esc(j.group || "")} ${esc(j.tier || "")}</div></td>
+        <td class="l dim">${esc(j.group_id)}</td>
+        <td>${esc(j.track)}</td>
+        ${M.map(([k]) => `<td class="${cls(k, j[k])}">${fmt(j[k])}</td>`).join("")}
+        <td class="dim">${Number.isFinite(j.wall_s) ? Math.round(j.wall_s / 60) + "m" : "—"}</td>
+      </tr>`).join("")}
+    </tbody></table>`;
+  document.querySelectorAll("th[data-m]").forEach(th => th.onclick = () => {
+    const m = th.dataset.m;
+    if (state.sortM === m) state.asc = !state.asc;
+    else { state.sortM = m; state.asc = LOWER_BETTER.has(m); }
+    render();
+  });
+  $("#fg").onchange = e => { state.fGroup = e.target.value; render(); };
+  $("#ft").onchange = e => { state.fTrack = e.target.value; render(); };
+  bindSearchInput();
+  const c = $("#clr"); if (c) c.onclick = () => { state.iouBin = null; render(); };
+  document.querySelectorAll("tr[data-i]").forEach(tr => tr.onclick = () => {
+    state.sel = filtered()[+tr.dataset.i]; render();
+  });
+}
+
+async function renderDetail() {
+  const j = state.sel;
+  const q = new URLSearchParams({m: j.model, t: j.task, k: j.track});
+  if (j.condition) q.set("c", j.condition);
+  const d = await api(`/api/job?${q.toString()}`);
+  const s = d.scores || {}, h = s.headline || {}, L2 = s.L2 || {};
+  const trackLabel = j.track === "A1"
+    ? "A1（Textual Part Guidance：三视图 + 部件材质与尺寸提示）"
+    : "A2（Visual Part Guidance：三视图 + 具名部件特写与定位小图）";
+  const zoom = src => {
+    const m = document.createElement("div"); m.className = "modal";
+    const im = document.createElement("img"); im.src = src;
+    m.appendChild(im); m.onclick = () => m.remove(); document.body.appendChild(m);
+  };
+  const labeledHtml = (d.parts_labeled && d.parts_labeled.length)
+    ? `<div class="panel"><h3>具名部件特写与定位小图（parts_labeled/，共 ${d.parts_labeled.length} 件）</h3>
+        <div class="labeled-grid">
+          ${d.parts_labeled.map(p => `<div class="labeled-card">
+            <img src="${esc(img(p.path))}" loading="lazy" data-z>
+            <div class="cap">${esc(p.name)}</div>
+          </div>`).join("")}
+        </div></div>`
+    : "";
+  $("#app").innerHTML = `
+    <span class="back" id="bk">← 返回列表</span>
+    <div class="panel"><h3>${esc(j.name || j.task)} · ${esc(j.group_id)} · ${esc(trackLabel)}
+      <span class="dim">${esc(j.group || "")} ${esc(j.tier || "")} · 预测 ${esc(s.n_gen_parts ?? "—")} 件 / 参考 ${esc(s.n_gt_parts ?? "—")} 件 · 耗时 ${Number.isFinite(j.wall_s) ? Math.round(j.wall_s / 60) + " 分钟" : "—"}</span></h3>
+      <div class="cmp">
+        <figure><img src="${esc(img((d.images && d.images.gen_preview) || ""))}" data-z><figcaption>重建结果预览（preview.png）</figcaption></figure>
+        <figure><img src="${esc(img((d.images && d.images.gt_front) || ""))}" data-z><figcaption>参考正视图（front.png）</figcaption></figure>
+      </div></div>
+    <div class="panel"><h3>八项重建主指标与多阈值部件诊断</h3><div class="kv">
+      ${[
+        ["iou_global", "IoU↑", h.iou_global],
+        ["chamfer", "CD (m)↓", s.L1 && s.L1.chamfer],
+        ["SQ", "SQ↑", h.SQ],
+        ["part_f1@iou0.5", "Part-F1@.50↑", f1At(h, "part_f1@iou0.5", "0.5")],
+        ["B_material", "B_mat↑", h.B_material],
+        ["delta_auc", "ΔAUC↑", h.delta_auc],
+        ["expen_mean", "ExPen↓", h.expen_mean],
+        ["contact_f_auc", "ContactF↑", h.contact_f_auc],
+        ["mPart_F1", "mPart_F1↑", mPartF1(h)],
+        ["part_f1@iou0.10", "Part-F1@.10↑", f1At(h, "part_f1@iou0.10", "0.1")],
+        ["part_f1@iou0.25", "Part-F1@.25↑", f1At(h, "part_f1@iou0.25", "0.25")],
+        ["part_f1@iou0.75", "Part-F1@.75↑", f1At(h, "part_f1@iou0.75", "0.75")],
+        ["RQ", "RQ↑", h.RQ],
+        ["PQ", "PQ↑", h.PQ],
+        ["naming_rate", "NameRecall↑", s.naming && s.naming.rate]
+      ].map(([k, n, val]) => `<div class="k"><div class="n">${esc(n)}</div><div class="v ${cls(k, val)}">${Number.isFinite(val) ? (k === "chamfer" ? val.toFixed(4) : val.toFixed(3)) : "—"}</div></div>`).join("")}
+      <div class="k"><div class="n">归一化缩放</div><div class="v">${esc(s.scale_factor_applied ?? "—")}</div></div>
+    </div></div>
+    <div class="panel"><h3>参考三视图（front / side / top）</h3><div class="views">
+      ${["gt_front", "gt_side", "gt_top"].filter(k => d.images && d.images[k]).map(k => `<img src="${esc(img(d.images[k]))}" data-z>`).join("")}
+    </div></div>
+    ${labeledHtml}
+    <div class="panel"><h3>逐部件名称匹配（匹配 ${(L2.per_part || []).length} 对 · 缺失 ${(L2.missing_gt || []).length} · 多余 ${(L2.extra_gen || []).length}）</h3>
+      <table><thead><tr><th class="l">预测部件</th><th class="l">参考部件</th><th>IoU</th><th>F@2%</th></tr></thead><tbody>
+      ${(L2.per_part || []).slice().sort((a, b) => a.iou - b.iou).map(p => `<tr>
+        <td class="l">${esc(p.gen)}</td><td class="l">${esc(p.gt)}</td>
+        <td class="${p.iou >= 0.5 ? "good" : p.iou >= 0.25 ? "mid" : "bad"}">${esc(p.iou)}</td><td>${esc(p["f@2%"])}</td></tr>`).join("")}
+      </tbody></table>
+      ${L2.missing_gt && L2.missing_gt.length ? `<p class="note" style="margin-top:8px">缺失部件：${(L2.missing_gt || []).map(esc).join("、")}</p>` : ""}
+      ${L2.extra_gen && L2.extra_gen.length ? `<p class="note">多余预测部件：${(L2.extra_gen || []).map(esc).join("、")}</p>` : ""}
+    </div>
+    <div class="panel"><h3>逐部件几何渲染对比（左预测 / 右参考，按 IoU 升序）</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
+      ${(L2.per_part || []).slice().sort((a, b) => a.iou - b.iou).map(p => `
+        <div style="background:#1a1e27;border-radius:8px;padding:8px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <img src="${esc(img(`${d.run_rel}/parts/${genPartFile(d, p.gen)}`))}" data-z loading="lazy" style="width:100%;border-radius:5px;background:#262b36;aspect-ratio:1;object-fit:cover" onerror="this.style.opacity=.12">
+            <img ${gtPartImgAttrs(d, p.gt)} data-z loading="lazy" style="width:100%;border-radius:5px;background:#262b36;aspect-ratio:1;object-fit:cover">
+          </div>
+          <div style="font-size:11px;margin-top:6px" class="dim">${esc(p.gen)} ↔ ${esc(p.gt)}</div>
+          <div style="font-size:12.5px;margin-top:2px">IoU <b class="${p.iou >= 0.5 ? "good" : p.iou >= 0.25 ? "mid" : "bad"}">${esc(p.iou)}</b> · F@2% ${esc(p["f@2%"])}</div>
+        </div>`).join("")}
+      ${(L2.missing_gt || []).map(gn => `
+        <div style="background:#1a1e27;border-radius:8px;padding:8px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <div style="display:flex;align-items:center;justify-content:center;color:#f87171;font-size:12px;background:#262b36;border-radius:5px;aspect-ratio:1">未生成</div>
+            <img ${gtPartImgAttrs(d, gn)} data-z loading="lazy" style="width:100%;border-radius:5px;background:#262b36;aspect-ratio:1;object-fit:cover">
+          </div>
+          <div style="font-size:11px;margin-top:6px" class="dim">缺失参考部件：${esc(gn)}</div>
+        </div>`).join("")}
+      ${(L2.extra_gen || []).map(gn => `
+        <div style="background:#1a1e27;border-radius:8px;padding:8px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <img src="${esc(img(`${d.run_rel}/parts/${genPartFile(d, gn)}`))}" data-z loading="lazy" style="width:100%;border-radius:5px;background:#262b36;aspect-ratio:1;object-fit:cover" onerror="this.style.opacity=.12">
+            <div style="display:flex;align-items:center;justify-content:center;color:#7c8794;font-size:12px;background:#262b36;border-radius:5px;aspect-ratio:1">无对应参考件</div>
+          </div>
+          <div style="font-size:11px;margin-top:6px" class="dim">多余预测部件：${esc(gn)}</div>
+        </div>`).join("")}
+      </div>
+    </div>
+    <div class="panel"><h3>材质保真度与分项误差（headline）</h3><div class="kv">
+      ${[
+        ["B_material", "材质保真度 B_material↑", 3],
+        ["B_material_area", "面积加权材质分 B_material_area↑", 3],
+        ["B_material_coverage", "材质有效覆盖率↑", 3],
+        ["mean_dE00", "平均色差 ΔE00↓", 3],
+        ["mean_dr_oct", "平均粗糙度误差 oct↓", 4],
+        ["mean_dm", "平均金属度误差 |Δm|↓", 4]
+      ].map(([k, n, digits]) => `<div class="k"><div class="n">${esc(n)}</div><div class="v">${Number.isFinite(h[k]) ? h[k].toFixed(digits) : "—"}</div></div>`).join("")}
+    </div></div>`;
+  $("#bk").onclick = () => { state.sel = null; render(); };
+  document.querySelectorAll("img[data-z]").forEach(im => im.onclick = () => zoom(im.src));
+}
+
+function renderDist() {
+  const ov = state.ov;
+  const maxBin = bins => Math.max(1, ...bins);
+  const hist = (bins, onBin) => `<div class="hist">${bins.map((b, i) =>
+    `<div class="b ${i === onBin ? "on" : ""}" style="height:${Math.max(3, b / maxBin(bins) * 60)}px" title="${b} 个" data-b="${i}"></div>`).join("")}</div>
+    <div style="display:flex;justify-content:space-between" class="dim"><span>0</span><span>0.5</span><span>1.0</span></div>`;
+  $("#app").innerHTML = `
+    <div class="panel"><h3>整体 IoU 分布（点击柱子筛选对应区间的样本）</h3>${hist(ov.iou_hist, state.iouBin)}
+      <p class="note">共 ${ov.n_jobs} 个成功执行且无评测错误的样本。</p></div>
+    <div class="panel"><h3>Part-F1@0.5 分布</h3>${hist(ov.f1_hist, null)}</div>
+    <div class="panel"><h3>配置汇总榜单（CD 取中位数，其余指标取均值，仅统计成功执行且无错误的样本）</h3>
+      <table><thead><tr>
+        <th class="l">配置</th><th>设置</th><th>Exec.%↑</th><th>有效样本</th>${M.map(([, n]) => `<th>${esc(n)}</th>`).join("")}
+      </tr></thead><tbody>
+      ${state.board.map(r => `<tr>
+        <td class="l">${esc(r.group_id)}</td>
+        <td>${esc(r.track)}</td>
+        <td>${Number.isFinite(r.exec_rate) ? (r.exec_rate * 100).toFixed(1) + "%" : "—"}</td>
+        <td>${esc(r.n)}</td>
+        ${M.map(([k]) => `<td class="${cls(k, r[k])}">${fmt(r[k])}</td>`).join("")}
+      </tr>`).join("")}
+      </tbody></table></div>`;
+  document.querySelectorAll(".hist .b").forEach(b => b.onclick = () => {
+    state.iouBin = state.iouBin === +b.dataset.b ? null : +b.dataset.b;
+    state.view = "jobs";
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === "jobs"));
+    render();
+  });
+}
+
+(async () => {
+  [state.jobs, state.ov, state.board] = await Promise.all([
+    api("/api/jobs"),
+    api("/api/overview"),
+    api("/api/leaderboard")
+  ]);
+  $("#stat").textContent = `${state.jobs.length} 个有效已评样本`;
+  render();
+})();
+</script>
+</body>
+</html>

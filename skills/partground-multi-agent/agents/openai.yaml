@@ -1,0 +1,4 @@
+interface:
+  display_name: "PartGround Multi-Agent Modeling"
+  short_description: "Coordinate part modeling and assembly from references"
+  default_prompt: "Use $partground-multi-agent to reconstruct this object with coordinated part builders and an independent reviewer within TASK.md constraints."
